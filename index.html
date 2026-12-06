@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>次の列車</title>
+  <style>
+    body {
+      background: #0a0c10;
+      color: #f3f4f6;
+      font-family: "Noto Sans JP", system-ui, -apple-system, sans-serif;
+      margin: 0;
+      padding: 20px 16px;
+    }
+    .board {
+      background: #14171f;
+      border: 2px solid #2a303c;
+      border-radius: 10px;
+      padding: 16px;
+    }
+    .row {
+      font-size: 1.75rem;
+      font-weight: 700;
+      line-height: 1.6;
+      letter-spacing: 0.02em;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .row + .row {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid #222733;
+    }
+    .kind-特急 { color: #ff4d4f; }
+    .kind-快速 { color: #38bdf8; }
+    .kind-普通 { color: #4ade80; }
+    .dest { color: #4ade80; }
+    .error { color: #9ca3af; font-size: 1rem; }
+  </style>
+</head>
+<body>
+  <div class="board" id="board">
+    <div class="error">読み込み中...</div>
+  </div>
+
+  <script>
+    let cachedTrains = null;
+
+    function parseTimeSec(str) {
+      const parts = str.trim().split(":").map(Number);
+      if (parts.length < 2 || parts.some(Number.isNaN)) return null;
+      const [h, m, s = 0] = parts;
+      if (h < 0 || h > 29 || m < 0 || m >= 60 || s < 0 || s >= 60) return null;
+      return h * 3600 + m * 60 + s;
+    }
+
+    function parseTSV(text, isWeekend) {
+      const list = [];
+      for (const rawLine of text.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith("#")) continue;
+
+        const cols = rawLine.split("\t");
+        if (cols.length < 4) continue;
+
+        const dayType = cols[0].trim().toUpperCase();
+        if (dayType !== "W" && dayType !== "H") continue;
+        if ((dayType === "H") !== isWeekend) continue;
+
+        const sec = parseTimeSec(cols[1]);
+        if (sec === null) continue;
+
+        list.push({
+          sec,
+          kind: cols[2].trim(),
+          dest: cols[3].trim(),
+        });
+      }
+      list.sort((a, b) => a.sec - b.sec);
+      return list;
+    }
+
+    function formatTime(sec) {
+      const s = sec % 86400;
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      return `${h}:${String(m).padStart(2, "0")}`;
+    }
+
+    function kindClass(kind) {
+      if (kind === "特急") return "kind-特急";
+      if (kind === "快速") return "kind-快速";
+      return "kind-普通";
+    }
+
+    function render(trains) {
+      const board = document.getElementById("board");
+      if (!trains || trains.length === 0) {
+        board.innerHTML = `<div class="error">時刻表データがありません</div>`;
+        return;
+      }
+
+      const now = new Date();
+      const nowSec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+
+      let idx = trains.findIndex((tr) => tr.sec >= nowSec);
+      if (idx === -1) idx = 0;
+
+      const first = trains[idx];
+      const second = trains[(idx + 1) % trains.length];
+
+      board.innerHTML = [first, second]
+        .map(
+          (tr) => `
+          <div class="row">
+            <span class="${kindClass(tr.kind)}">${tr.kind} ${formatTime(tr.sec)}</span> <span class="dest">${tr.dest}</span>
+          </div>`
+        )
+        .join("");
+    }
+
+    async function init() {
+      try {
+        const res = await fetch("./timetable.tsv", { cache: "no-cache" });
+        if (!res.ok) throw new Error("fetch failed");
+        const text = await res.text();
+
+        const now = new Date();
+        const isWeekend = now.getDay() === 0 || now.getDay() === 6;
+        cachedTrains = parseTSV(text, isWeekend);
+
+        render(cachedTrains);
+        setInterval(() => render(cachedTrains), 1000);
+      } catch {
+        document.getElementById("board").innerHTML =
+          `<div class="error">timetable.tsv を読み込めませんでした</div>`;
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>
